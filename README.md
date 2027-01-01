@@ -87,6 +87,16 @@ exchanges and persists the rotated pair. Exit codes:
 near-ai-session status
 ```
 
+## Consumer: `quota-axi` native `nearai` provider
+
+`quota-axi` (with the native `nearai` provider, proposed in
+[kunchenguid/quota-axi#447](https://github.com/kunchenguid/quota-axi/pull/447)) reads
+`accessToken` and `organizationId` from this session file to publish NEAR balance as a
+DeepSeek-style `credits` row in USD. On a stored-expired 401 with a refresh token present,
+it delegates to fixed argv `near-ai-session refresh` through its own
+`delegated-refresh.ts` contract, re-reads the file, and retries the balance read once —
+so `quota-axi` itself never exchanges or writes credentials.
+
 ## Rule: do not share `rt_`
 
 This session file is designed to have exactly one rotating owner. Do not copy
