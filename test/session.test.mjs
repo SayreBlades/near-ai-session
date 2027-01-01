@@ -16,9 +16,9 @@ import {
 } from "../src/session.js";
 import { runCli } from "../src/cli.js";
 
-function jwt(expSeconds, marker = "tok") {
+function jwt(expSeconds, marker = "tok", sid = "sid-fixture-1") {
   const h = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url");
-  const p = Buffer.from(JSON.stringify({ exp: Math.floor(expSeconds), marker })).toString("base64url");
+  const p = Buffer.from(JSON.stringify({ exp: Math.floor(expSeconds), marker, sid })).toString("base64url");
   return `${h}.${p}.${marker}`;
 }
 
@@ -98,6 +98,7 @@ test("refresh exchanges an expired token, persists rotated rt_ atomically at 060
   const sessionPath = await tempSessionPath(t);
   const now = Date.now();
   await writeSession(sessionPath, {
+    userAgent: "FixtureBrowserUA/1.0",
     organizationId: "org-1",
     accessToken: jwt(now / 1000 - 10, "old"),
     refreshToken: "rt_old_single_use",
@@ -140,6 +141,7 @@ test("five concurrent refreshes perform only one HTTP exchange against a strict 
   const sessionPath = await tempSessionPath(t);
   const now = Date.now();
   await writeSession(sessionPath, {
+    userAgent: "FixtureBrowserUA/1.0",
     organizationId: "org-1",
     accessToken: jwt(now / 1000 - 10, "expired"),
     refreshToken: "rt_0",
@@ -182,6 +184,7 @@ test("stale lock left by a dead process is reclaimed atomically", async (t) => {
   const sessionPath = await tempSessionPath(t);
   const now = Date.now();
   await writeSession(sessionPath, {
+    userAgent: "FixtureBrowserUA/1.0",
     accessToken: jwt(now / 1000 - 10, "old"),
     refreshToken: "rt_before_stale_lock",
   });
@@ -215,6 +218,7 @@ test("empty-body 401 is never retried and leaves the file unchanged", async (t) 
   const sessionPath = await tempSessionPath(t);
   const now = Date.now();
   await writeSession(sessionPath, {
+    userAgent: "FixtureBrowserUA/1.0",
     accessToken: jwt(now / 1000 - 10, "old"),
     refreshToken: "rt_dead_refresh",
   });
@@ -237,6 +241,7 @@ test("transient 500 is retried once inside the idempotency window", async (t) =>
   const sessionPath = await tempSessionPath(t);
   const now = Date.now();
   await writeSession(sessionPath, {
+    userAgent: "FixtureBrowserUA/1.0",
     accessToken: jwt(now / 1000 - 10, "old"),
     refreshToken: "rt_transient",
   });
@@ -273,7 +278,10 @@ test("login --from-stdin saves session, proves rotation, and verifies balance wi
 
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
-    calls.push({ url: String(url), method: init.method ?? "GET" });
+    calls.push({ url: String(url), method: init.method ?? "GET", ua: init.headers?.["user-agent"] });
+    if (String(url).endsWith("/v1/users/me/refresh-tokens")) {
+      return jsonResponse([{ id: "sid-fixture-1", user_agent: "TabletSafari/26.1" }]);
+    }
     if (String(url).endsWith("/v1/organizations")) {
       return jsonResponse({ organizations: [{ id: "org-near-1", name: "Sayre Org", is_active: true }] });
     }
@@ -297,10 +305,13 @@ test("login --from-stdin saves session, proves rotation, and verifies balance wi
   );
 
   assert.equal(code, 0, cap.err);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   const saved = await readSession(sessionPath);
   assert.equal(saved.organizationId, "org-near-1");
   assert.equal(saved.refreshToken, "rt_verified_rotated");
+  assert.equal(saved.userAgent, "TabletSafari/26.1");
+  const refreshCall = calls.find((c) => c.url.endsWith("/v1/users/me/access-tokens"));
+  assert.equal(refreshCall.ua, "TabletSafari/26.1");
   assert.match(cap.out, /\$9\.75 remaining/);
 
   const all = cap.out + cap.err;
@@ -368,4 +379,29 @@ test("withSessionLock serializes across real OS processes", async (t) => {
   );
 
   assert.equal(await readFile(counterFile, "utf8"), "4");
+});
+
+test("refresh sends the session's stored userAgent verbatim", async (t) => {
+  const sessionPath = await tempSessionPath(t);
+  const now = Date.now();
+  await writeSession(sessionPath, {
+    accessToken: jwt(now / 1000 - 10, "old"),
+    refreshToken: "rt_with_ua_binding",
+    userAgent: "ExactBrowserUA/1.2.3 (Macintosh)",
+  });
+  const seenUa = [];
+  await refreshSession({
+    sessionPath,
+    now: () => now,
+    fetchImpl: async (_url, init) => {
+      seenUa.push(init.headers["user-agent"]);
+      return jsonResponse({
+        access_token: jwt(now / 1000 + 3600, "next"),
+        refresh_token: "rt_with_ua_binding_2",
+        refresh_token_expiration: "2027-01-17T00:00:00Z",
+      });
+    },
+  });
+  assert.deepEqual(seenUa, ["ExactBrowserUA/1.2.3 (Macintosh)"]);
+  assert.equal((await readSession(sessionPath)).userAgent, "ExactBrowserUA/1.2.3 (Macintosh)");
 });

@@ -196,6 +196,50 @@ export function isAccessTokenFresh(session, nowMs, marginMs = FRESH_MARGIN_MS) {
   return expiry !== undefined && expiry > nowMs + marginMs;
 }
 
+/** Decode only the public `sid` session-id claim of a JWT access token. */
+export function jwtSessionId(accessToken) {
+  if (typeof accessToken !== "string") return undefined;
+  const parts = accessToken.split(".");
+  if (parts.length !== 3) return undefined;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return typeof payload?.sid === "string" && payload.sid !== "" ? payload.sid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * NEAR AI binds refresh tokens to the exact `User-Agent` of the browser that
+ * created the session: refreshing with any other `User-Agent` returns an
+ * empty-body HTTP 401. Read the session's recorded `user_agent` back from
+ * `GET /v1/users/me/refresh-tokens` (matched by JWT `sid`).
+ */
+export async function fetchSessionUserAgent({
+  accessToken,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
+}) {
+  const bearer = usableSecret(accessToken);
+  const sid = jwtSessionId(bearer);
+  if (bearer === undefined || sid === undefined) return undefined;
+  try {
+    const result = await requestJson(fetchImpl, `${CLOUD_PLATFORM}/v1/users/me/refresh-tokens`, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${bearer}`,
+        "user-agent": `near-ai-session/${VERSION}`,
+      },
+    }, timeoutMs);
+    if (result.status !== 200 || !Array.isArray(result.body)) return undefined;
+    const row = result.body.find((item) => item !== null && typeof item === "object" && item.id === sid);
+    return nonEmptyString(row?.user_agent);
+  } catch {
+    return undefined;
+  }
+}
+
 async function requestJson(fetchImpl, url, init, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -273,13 +317,17 @@ export async function refreshSession(options = {}) {
       return { refreshed: false, session };
     }
 
+    const userAgent =
+      nonEmptyString(session.userAgent) ??
+      (await fetchSessionUserAgent({ accessToken: session.accessToken, fetchImpl, timeoutMs }));
+
     const url = `${CLOUD_PLATFORM}/v1/users/me/access-tokens`;
     const init = {
       method: "POST",
       headers: {
         accept: "application/json",
         authorization: `Bearer ${refreshToken}`,
-        "user-agent": `near-ai-session/${VERSION}`,
+        "user-agent": userAgent ?? `near-ai-session/${VERSION}`,
       },
     };
 
@@ -300,6 +348,7 @@ export async function refreshSession(options = {}) {
         const replacement = nonEmptyString(result.body.refresh_token);
         const next = {
           ...session,
+          ...(userAgent ? { userAgent } : {}),
           accessToken,
           refreshToken: replacement && usableSecret(replacement) ? replacement : refreshToken,
           refreshTokenExpiration:
@@ -417,6 +466,8 @@ export async function establishSession(options) {
     throw new SessionError(`Account belongs to several organizations (${choices}); pass --org <id>.`, "ORG_REQUIRED");
   }
 
+  const userAgent = await fetchSessionUserAgent({ accessToken: tokens.accessToken, fetchImpl });
+
   await withSessionLock(sessionPath, async () => {
     await writeSession(sessionPath, {
       organizationId,
@@ -424,6 +475,7 @@ export async function establishSession(options) {
       refreshToken: tokens.refreshToken,
       ...(tokens.refreshTokenExpiration ? { refreshTokenExpiration: tokens.refreshTokenExpiration } : {}),
       expiresAt: expiryFromAccessToken(tokens.accessToken, Date.now()),
+      ...(userAgent ? { userAgent } : {}),
     });
   });
 

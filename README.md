@@ -22,6 +22,13 @@ on the machine:
 - Never retries 4xx. Retries once after a short delay on network/timeout/5xx
   failures, inside NEAR's documented idempotency window.
 - Never prints token values to stdout, stderr, or logs.
+- **Replays the session's `User-Agent` on refresh.** NEAR Cloud Platform's refresh endpoint
+  requires `User-Agent` to match the browser that created the session (any other
+  `User-Agent` gets an empty-body HTTP 401 even on an unused `rt_`). At `login`,
+  `near-ai-session` reads the `user_agent` recorded for its JWT `sid` from
+  `GET /v1/users/me/refresh-tokens`, saves it as `userAgent` in `session.json`, and
+  sends that exact header on every refresh (also self-heals on first refresh if
+  `userAgent` is absent).
 
 ## Install
 
