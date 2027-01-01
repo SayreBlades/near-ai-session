@@ -35,7 +35,8 @@ Common options:
 `;
 
 function parseArgs(argv) {
-  const [command, ...rest] = argv;
+  const [first, ...rest] = argv;
+  const command = first === "--help" || first === "-h" ? "help" : first;
   const options = { command, provider: "github", noOpen: false, fromStdin: false, force: false };
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
