@@ -1,5 +1,10 @@
 # near-ai-session
 
+> **Retired on 2027-01-01:** this standalone global CLI has been uninstalled from `/opt/homebrew`.
+> The same locked `rt_` refresh logic now lives **built into `quota-axi`** on our local fork branch
+> (`src/providers/nearai-session.ts` in `~/dev/quota-axi`, branch `sayre/local-nearai`), and re-login is
+> handled by `node ~/dev/quota-axi/scripts/near-ai-login.mjs`. This repository is kept for reference only.
+
 A tiny, dependency-free **single-owner session keeper** for NEAR AI Cloud Platform
 (`https://cloud-platform.near.ai`).
 
