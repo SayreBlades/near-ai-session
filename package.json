@@ -1,0 +1,23 @@
+{
+  "name": "near-ai-session",
+  "version": "0.1.0",
+  "description": "Single-owner Cloud Platform session keeper for NEAR AI (login and locked refresh-token rotation)",
+  "type": "module",
+  "bin": {
+    "near-ai-session": "./bin/near-ai-session.js"
+  },
+  "exports": {
+    ".": "./src/session.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
+}
